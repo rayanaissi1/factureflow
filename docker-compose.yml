@@ -1,0 +1,117 @@
+name: factureflow
+
+x-backend: &backend
+  build:
+    context: ./backend
+    args:
+      EXTRAS: ${FF_EXTRAS-datagen}
+  image: factureflow-backend
+  restart: unless-stopped
+  environment: &backend-env
+    FF_ENVIRONMENT: ${FF_ENVIRONMENT:-development}
+    FF_DATABASE_URL: postgresql+psycopg://factureflow:${POSTGRES_PASSWORD:?voir .env.example}@postgres:5432/factureflow
+    FF_REDIS_URL: redis://redis:6379/0
+    FF_QUEUE_BACKEND: celery
+    FF_MCP_TRANSPORT: http
+    FF_MCP_URL: http://mcp:8001/mcp
+    FF_STORAGE_DIR: /app/var/documents
+    FF_JWT_SECRET: ${FF_JWT_SECRET:?voir .env.example}
+    FF_LLM_PROVIDER: ${FF_LLM_PROVIDER:-offline}
+    FF_ANTHROPIC_MODEL: ${FF_ANTHROPIC_MODEL:-claude-opus-5-6}
+    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY-}
+    FF_GEMINI_MODEL: ${FF_GEMINI_MODEL:-gemini-3.5-flash-lite}
+    GEMINI_API_KEY: ${GEMINI_API_KEY-}
+    FF_LLM_REQUESTS_PER_MINUTE: ${FF_LLM_REQUESTS_PER_MINUTE-}
+    # Ollama tourne sur la machine hôte, pas dans un conteneur.
+    FF_OLLAMA_BASE_URL: ${FF_OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+    FF_OLLAMA_VISION_MODEL: ${FF_OLLAMA_VISION_MODEL:-gemma4:31b-cloud}
+    FF_OLLAMA_AGENT_MODEL: ${FF_OLLAMA_AGENT_MODEL:-gemma4:31b-cloud}
+  extra_hosts:
+    - host.docker.internal:host-gateway
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: factureflow
+      POSTGRES_DB: factureflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?voir .env.example}
+      AGENT_DB_PASSWORD: ${AGENT_DB_PASSWORD:?voir .env.example}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres-init.sh:/docker-entrypoint-initdb.d/10-agent-role.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U factureflow"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  mcp:
+    <<: *backend
+    # Aucun port publié : le serveur n'est joignable que par les autres conteneurs.
+    command: ["factureflow", "mcp", "--transport", "streamable-http", "--host", "0.0.0.0"]
+    environment:
+      FF_DATABASE_URL: postgresql+psycopg://factureflow_agent:${AGENT_DB_PASSWORD}@postgres:5432/factureflow
+      FF_MCP_DATABASE_URL: postgresql+psycopg://factureflow_agent:${AGENT_DB_PASSWORD}@postgres:5432/factureflow
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  api:
+    <<: *backend
+    volumes:
+      - documents:/app/var
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://localhost:8000/health/ready')"]
+      interval: 10s
+      retries: 6
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  worker:
+    <<: *backend
+    # --beat : relance périodique des factures oubliées. Au-delà d'un worker, l'isoler à part.
+    command: ["celery", "-A", "factureflow.worker", "worker", "--beat", "--schedule", "/tmp/beat", "--concurrency", "2", "--loglevel", "INFO"]
+    volumes:
+      - documents:/app/var
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      mcp:
+        condition: service_started
+
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  documents:
