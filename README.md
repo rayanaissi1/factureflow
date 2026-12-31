@@ -1,5 +1,7 @@
 # FactureFlow
 
+[![CI](https://github.com/rayanaissi1/factureflow/actions/workflows/ci.yml/badge.svg)](https://github.com/rayanaissi1/factureflow/actions/workflows/ci.yml)
+
 **Un agent IA qui contrôle les factures fournisseurs, en français et en arabe, avant leur paiement.**
 
 FactureFlow lit une facture (PDF, scan ou photo), la compare au bon de commande et aux réceptions, enquête sur les écarts et propose une suite. Un humain prend toujours la décision.

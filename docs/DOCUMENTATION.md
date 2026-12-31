@@ -436,7 +436,7 @@ La configuration complète a aussi été essayée à la main, hors conteneurs : 
 **Non vérifié**
 
 - Gemini n'a été mesuré que sur 10 factures. Claude et Ollama n'ont pas été appelés : seules leurs requêtes ont été contrôlées, avec un réseau simulé.
-- Images Docker non construites. Seule la syntaxe de Compose a été validée.
+- La CI construit les images Docker, mais l'ensemble Docker Compose n'a pas encore été démarré. La même architecture a été essayée hors conteneurs (partie 12).
 - Intégration Langfuse non essayée.
 
 **Fonctionnel**
